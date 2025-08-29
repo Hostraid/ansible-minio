@@ -1,0 +1,137 @@
+---
+# Установить сервер, клиент или оба компонента
+minio_install_server                    : true
+minio_install_client                    : true
+
+# удалить клиент сервер или оба компонента
+minio_remove_server                     : true
+minio_remove_client                     : true
+# удалять ли данные с диска
+minio_remove_datastore                  : true
+
+# установка в кластере или сингл режиме
+minio_server_cluster_mode                : true
+
+# группа хосты из которой будут записаны в эндпоинты кластера
+minio_cluster_group                      : minio_cluster
+
+# системный пользователь и группа для MinIO
+minio_group: minio
+minio_user: minio
+
+# каталоги данных MinIO
+minio_server_make_datadirs              : true
+minio_server_datadirs:
+  - /var/lib/minio
+# список узлов кластера MinIO
+minio_server_cluster_nodes              : []
+
+# путь к бинарным файлам MinIO
+minio_server_bin                        : /usr/local/bin/minio
+minio_client_bin                        : /usr/local/bin/mc
+
+# каталоги конфигурации MinIO
+minio_etc_dir                           : /etc/minio
+minio_cert_dir                          : "{{ minio_etc_dir }}/ssl"
+minio_policy_dir                        : "{{ minio_etc_dir }}/policy"
+# путь к env-файлу сервера MinIO
+minio_server_envfile                    : "{{ minio_etc_dir }}/minio.conf"
+
+# путь к логам и system d юнитам
+minio_systemd_unit                      : minio.service
+minio_systemd_unit_path                 : "/etc/systemd/system/{{ minio_systemd_unit }}"
+minio_log_dir                           : /var/log/minio
+minio_datastore_extra_paths             : []
+
+# число ежедневных архивов которые хранятся на сервере 
+minio_logrotate_rotate                  : 30
+
+# отправлять ли вебхуки аудит-логов в splunk
+splunk_enable_webhook                   : false
+
+MINIO_LOGGER_WEBHOOK_ENABLE_SPLUNK      : 
+MINIO_LOGGER_WEBHOOK_ENDPOINT_SPLUNK    : 
+MINIO_LOGGER_WEBHOOK_AUTH_TOKEN_SPLUNK  : 
+
+
+# адрес и порты, которые слушает сервер MinIO
+minio_server_port                       : "9091"
+minio_server_addr                       : ""
+minio_console_port                      : "9092"
+
+# регион MinIO (для совместимости с S3)
+minio_site_region                       : "us-east-1"
+
+# дополнительные переменные окружения для MinIO
+minio_server_env_extra                  : ""
+
+# дополнительные опции запуска MinIO
+minio_server_opts                       : ""
+
+# URL сервера MinIO
+minio_url                               : ""
+
+# учётные данные root (админ)
+minio_root_user                         : ""
+minio_root_password                     : ""
+
+# TLS
+minio_enable_tls: false
+minio_key                               : ""
+minio_cert                              : ""
+
+# список бакетов MinIO
+minio_buckets                           : []
+# minio_buckets:
+#  - name: bucket1
+#    policy: private
+#    object_lock: false
+
+# сайты репликации MinIO
+replication_sites                       : []
+# replication_sites:
+#     - name: myminio2
+#       url: ""
+#       admin_user: ""
+#       admin_password: ""
+
+# пользователи MinIO
+minio_users                             : []
+# minio_users:
+#  - name: user1
+#    password: supers1cret0
+
+# клиент MinIO
+minio_validate_certificate              : true
+minio_alias                             : "myminio"
+
+# доступ к метрикам прометиуса без аутентификации
+minio_prometheus_auth_type_public       : false
+
+# токен доступа Prometheus (bearer token)
+minio_prometheus_bearer_token           : false
+prometheus_bearer_token_output          : "{{ minio_etc_dir }}/prometheus_bearer.json"
+
+# переменные окружения для вызова pip
+minio_pip_environment_vars              : {}
+
+# путь к виртуальному окружению Python для MinIO (во избежание конфликтов с системными библиотеками)
+minio_venv_path                         : "/opt/minio-venv"
+
+# версии для установки
+minio_server_version                    : "RELEASE.2025-04-22T22-12-26Z"
+minio_mc_version                        : "RELEASE.2025-04-16T18-13-26Z"
+minio_verify_checksum                   : true
+
+# соответствие архитектур в Go и архитектур в Ansible
+go_arch_map:
+  i386                                  : '386'
+  x86_64                                : 'amd64'
+  aarch64                               : 'arm64'
+  armv7l                                : 'arm'
+  armv6l                                : 'arm6vl'
+
+# итоговая архитектура (определяется по ansible_architecture)
+go_arch                                 : "{{ go_arch_map[ansible_architecture] | default(ansible_architecture) }}"
+
+

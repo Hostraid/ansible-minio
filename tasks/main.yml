@@ -1,0 +1,26 @@
+---
+- name: "Удалить сервер minio"
+  include_tasks: remove_server.yml
+  when: minio_remove_server 
+
+
+- name: "Удалить клиент minio"
+  include_tasks: remove_client.yml
+  when: minio_remove_client 
+
+
+- name: "Установить сервер"
+  include_tasks: install_server.yml
+  when: minio_install_server 
+
+
+- name: "Установить клиент"
+  include_tasks: install_client.yml
+  when: minio_install_client 
+
+- name: "Настроить сервер"
+  include_tasks: configure_server.yml
+  when:
+  - (minio_url | default('')) | length > 0
+  - minio_install_client 
+  run_once: true

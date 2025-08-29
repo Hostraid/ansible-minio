@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  role_name: minio
+  author: Akelon <support@akelon.com>
+  description: "Роль для развертывания Minio"
+  company: akelon
+
+  min_ansible_version: "2.11"
+
+dependencies: []

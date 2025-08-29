@@ -1,0 +1,66 @@
+---
+
+- name: "Остановить и отключить сервис MinIO"
+  become: true
+  ansible.builtin.systemd:
+    name: "minio.service"
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: "Удалить бинарный файл MinIO сервера"
+  become: true
+  ansible.builtin.file:
+    path: "{{ minio_server_bin }}"
+    state: absent
+
+- name: "Удалить unit-файл systemd"
+  become: true
+  ansible.builtin.file:
+    path: "/etc/systemd/system/minio.service"
+    state: absent
+
+- name: "Удалить env-файл сервера MinIO"
+  become: true
+  ansible.builtin.file:
+    path: "{{ minio_server_envfile }}"
+    state: absent
+
+- name: "Удалить директорию конфигурации MinIO"
+  become: true
+  ansible.builtin.file:
+    path: "{{ minio_etc_dir }}"
+    state: absent
+
+- name: "Удалить директорию сертификатов MinIO"
+  become: true
+  ansible.builtin.file:
+    path: "{{ minio_cert_dir }}"
+    state: absent
+
+- name: "Удалить директорию политик MinIO"
+  become: true
+  ansible.builtin.file:
+    path: "{{ minio_policy_dir }}"
+    state: absent
+
+- name: "Перечитать конфигурацию systemd"
+  become: true
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# --- Опциональное удаление данных ---
+
+- name: Очистить содержимое каталогов данных MinIO
+  become: true
+  ansible.builtin.shell:
+    cmd: |
+      for d in {{ minio_server_datadirs | map('quote') | join(' ') }}; do
+        [ -d "$d" ] || continue
+        rm -rf -- "$d"/{*,.[!.]*,..?*} 2>/dev/null || true
+      done
+    executable: /bin/bash
+  when:
+    - minio_remove_datastore 
+
+

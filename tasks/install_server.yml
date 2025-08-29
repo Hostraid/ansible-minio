@@ -1,0 +1,257 @@
+---
+
+
+- name: Сформировать URL для загрузки сервера MinIO
+  set_fact:
+    _minio_server_download_url: "https://dl.minio.io/server/minio/release/linux-{{ go_arch }}/archive/minio.{{ minio_server_version }}"
+  when: _minio_server_download_url is not defined or _minio_server_download_url | length == 0
+
+
+- name: показать URL для загрузки MinIO server
+  debug:
+    var: _minio_server_download_url
+
+- name: Установить URL для контрольной суммы MinIO
+  set_fact:
+    _minio_server_checksum_url: >-
+      {{ _minio_server_checksum_url | default(_minio_server_download_url + '.sha256sum') }}
+  when: minio_verify_checksum | bool
+
+- name: Получить контрольную сумму сервера MinIO
+  set_fact:
+    _minio_server_checksum: >-
+      {{ (lookup('url', _minio_server_checksum_url)
+          .splitlines()[0].split()[0]) }}
+  when: minio_verify_checksum | bool
+
+- name: Создать группу MinIO
+  group:
+    name: "{{ minio_group }}"
+    state: present
+
+- name: Создать пользователя MinIO
+  user:
+    name: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    system: "yes"
+    shell: "/usr/sbin/nologin"
+
+- name: Создать каталоги конфигурации MinIO
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    mode: 0750
+  with_items:
+    - "{{ minio_etc_dir }}"
+    - "{{ minio_cert_dir }}"
+    - "{{ minio_policy_dir }}"
+
+- name: Создать каталог для логов MinIO
+  file:
+    path: "{{ minio_log_dir }}"
+    state: directory
+    owner: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    mode: '0750'
+
+- name: Создать каталоги хранения данных MinIO
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    mode: 0750
+  when: minio_server_make_datadirs
+  with_items: "{{ minio_server_datadirs }}"
+
+- name: Скачать дистрибутив сервер MinIO
+  get_url:
+    url: "{{ _minio_server_download_url }}"
+    dest: "{{ minio_server_bin }}"
+    owner: "root"
+    group: "root"
+    url_username: "{{ jf_username | default(omit) }}"
+    url_password: "{{ jf_password | default(omit) }}"
+    mode: 0755
+    checksum: "{{ 'sha256:' + _minio_server_checksum if minio_verify_checksum | bool else omit }}"
+  register: _download_server
+  until: _download_server is succeeded
+  retries: 5
+  delay: 2
+  notify: Рестарт службы minio
+
+- name: Сгенерировать env-файл для сервера MinIO
+  template:
+    src: minio.env.j2
+    dest: "{{ minio_server_envfile }}"
+    owner: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    mode: 0640
+  notify: Рестарт службы minio
+
+- name: Создать systemd-конфигурацию сервера MinIO
+  template:
+    src: minio.service.j2
+    dest: "/etc/systemd/system/minio.service"
+    owner: "root"
+    group: "root"
+    mode: 0644
+  notify:
+    - Перечитать конфигурацию systemd для minio
+    - Рестарт службы minio
+
+# - name: Скопировать приватный SSL-ключ
+#   copy:
+#     dest: "{{ minio_cert_dir }}/private.key"
+#     content: "{{ minio_key }}"
+#     owner: "{{ minio_user }}"
+#     group: "{{ minio_user }}"
+#     mode: 0644
+#   become: true
+#   when: minio_enable_tls
+#   notify: Рестарт службы minio
+
+# - name: Скопировать SSL-сертификат
+#   copy:
+#     dest: "{{ minio_cert_dir }}/public.crt"
+#     content: "{{ minio_cert }}"
+#     owner: "{{ minio_user }}"
+#     group: "{{ minio_user }}"
+#     mode: 0644
+#   become: true
+#   when: minio_enable_tls
+#   notify: Рестарт службы minio
+
+# TLS (BASE64 → файлы). Требует:
+# rx_tls_crt — fullchain (server + intermediates) в base64
+# rx_tls_key — private key в base64
+# rx_tls_ca  — root CA в base64 (опц., уйдёт в CAs/ca.crt)
+# minio_cert_dir — каталог для сертификатов MinIO (напр. /etc/minio/ssl)
+
+- block:
+    - name: Создать каталог сертификатов MinIO
+      file:
+        path: "{{ minio_cert_dir }}"
+        state: directory
+        owner: "{{ minio_user }}"
+        group: "{{ minio_user }}"
+        mode: "0755"
+
+    - name: Создать каталог корневых CA
+      file:
+        path: "{{ minio_cert_dir }}/CAs"
+        state: directory
+        owner: "{{ minio_user }}"
+        group: "{{ minio_user }}"
+        mode: "0755"
+
+    # Валидация входных переменных 
+    - name: Проверить, что rx_tls_key не пустой и похож на PEM после b64decode
+      assert:
+        that:
+          - rx_tls_key is defined
+          - (rx_tls_key | length) > 0
+          - (rx_tls_key | b64decode) is search('-----BEGIN .*PRIVATE KEY-----')
+        fail_msg: "rx_tls_key пустой или не похож на PEM (после base64 decode)."
+      no_log: true
+
+    - name: Проверить, что rx_tls_crt не пустой и похож на PEM после b64decode
+      assert:
+        that:
+          - rx_tls_crt is defined
+          - (rx_tls_crt | length) > 0
+          - (rx_tls_crt | b64decode) is search('-----BEGIN CERTIFICATE-----')
+        fail_msg: "rx_tls_crt пустой или не похож на PEM (после base64 decode)."
+
+    # Разворачиваем ключ/сертификат/CA
+    - name: Установить приватный ключ
+      copy:
+        dest: "{{ minio_cert_dir }}/private.key"
+        content: "{{ rx_tls_key | b64decode }}"
+        owner: "{{ minio_user }}"
+        group: "{{ minio_user }}"
+        mode: "0600"
+      no_log: true
+      notify: Рестарт службы minio
+
+    - name: Установить серверный сертификат 
+      copy:
+        dest: "{{ minio_cert_dir }}/public.crt"
+        content: "{{ rx_tls_crt | b64decode }}"
+        owner: "{{ minio_user }}"
+        group: "{{ minio_user }}"
+        mode: "0644"
+      notify: Рестарт службы minio
+
+    - name: Установить корневой сертификат CA (если задан)
+      copy:
+        dest: "{{ minio_cert_dir }}/CAs/ca.crt"
+        content: "{{ rx_tls_ca | b64decode }}"
+        owner: "{{ minio_user }}"
+        group: "{{ minio_user }}"
+        mode: "0644"
+      when: rx_tls_ca is defined and (rx_tls_ca | length) > 0
+      notify: Рестарт службы minio
+  when: minio_enable_tls | bool
+  become: true
+
+- name: Добавить корневой сертификат в конец серверного (цепочка)
+  blockinfile:
+    path: "{{ minio_cert_dir }}/public.crt"
+    block: "{{ rx_tls_ca | b64decode }}"
+    insertafter: EOF
+    marker: ""
+  when: rx_tls_ca is defined and (rx_tls_ca | length) > 0 and minio_enable_tls | bool
+  notify: Рестарт службы minio
+  become: true
+
+- name: Скопировать CA в системное хранилище
+  copy:
+    dest: "/usr/local/share/ca-certificates/{{ rx_tls_ca_name | default('custom-ca') }}.crt"
+    content: "{{ rx_tls_ca | b64decode }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - minio_enable_tls | bool
+    - rx_tls_ca is defined
+    - (rx_tls_ca | length) > 0
+  notify: Обновить доверенные сертификаты
+  become: true
+
+
+- name: Применить обработчики немедленно
+  meta: flush_handlers
+
+- name: Включить автозапуск MinIO при загрузке
+  service:
+    name: minio
+    enabled: true
+
+- name: Установить защищённый URL MinIO, если он не задан
+  set_fact:
+    minio_url: "https://{{ minio_server_address | default('127.0.0.1') }}:{{ minio_server_port }}"
+  when: minio_enable_tls and minio_url | length == 0
+
+- name: Установить незащищённый URL MinIO, если он не задан
+  set_fact:
+    minio_url: "http://{{ minio_server_address | default('127.0.0.1') }}:{{ minio_server_port }}"
+  when: not minio_enable_tls and minio_url | length == 0
+
+- name: Установить logrotate
+  package:
+    name: logrotate
+    state: present
+
+- name: Настроить logrotate для MinIO
+  template:
+    src: minio-logrotate.j2
+    dest: /etc/logrotate.d/minio
+    owner: root
+    group: root
+    mode: '0644'
+
+
+

@@ -1,0 +1,73 @@
+---
+- name: Задать команду mc без проверки сертификата
+  set_fact:
+    mc_command: "{{ minio_client_bin }} --insecure"
+  when: not minio_validate_certificate
+
+- name: Задать команду mc с проверкой сертификата
+  set_fact:
+    mc_command: "{{ minio_client_bin }}"
+  when: minio_validate_certificate
+
+# - name: Настроить псевдоним подключения MinIO
+#   command: "{{ mc_command }} alias set {{ minio_alias }} {{ minio_url }} {{ minio_root_user }} {{ minio_root_password }}"
+#   register: alias_command
+#   changed_when: false
+#   failed_when: '"Added `" + minio_alias + "` successfully" not in alias_command.stdout'
+
+- name: Определить схему доступа к MinIO
+  set_fact:
+    _minio_scheme: "{{ (minio_enable_tls | bool) | ternary('https','http') }}"
+
+# берём первую ноду из группы кластера
+- name: Выбрать хост для alias (первая нода кластера)
+  set_fact:
+    _alias_host: "{{ groups[minio_cluster_group][0] }}"
+    _alias_url: >-
+      {{ _minio_scheme }}://{{ hostvars[groups[minio_cluster_group][0]].ansible_host }}:{{ minio_server_port }}
+
+# (опционально) показать, куда будет смотреть alias
+- debug:
+    msg: "mc alias -> {{ _alias_url }}"
+
+# читать список alias
+- name: Получить список alias mc
+  command: /usr/local/bin/mc alias list
+  register: _mc_alias_list
+  changed_when: false
+  failed_when: false
+  when: inventory_hostname == _alias_host
+  become: true
+
+# создать/обновить alias, если отличается
+- name: Настроить псевдоним подключения MinIO (myminio → ansible_host)
+  command: >
+    /usr/local/bin/mc alias set {{ minio_mc_alias | default('myminio') }}
+    {{ _alias_url }}
+    {{ minio_root_user }} {{ minio_root_password }} --api S3v4
+  when:
+    - inventory_hostname == _alias_host
+    - _mc_alias_list.stdout is not search(
+        (minio_mc_alias | default('myminio')) ~ '\s+' ~ (_alias_url | regex_escape)
+      )
+  become: true
+
+- name: Создать бакеты MinIO
+  include_tasks: create_minio_buckets.yml
+  when: minio_buckets | length > 0
+
+- name: Создать пользователей MinIO
+  include_tasks: create_minio_user.yml
+  with_items:
+    - "{{ minio_users }}"
+  loop_control:
+    loop_var: "user"
+
+- name: Настроить репликацию сайта MinIO
+  include_tasks: configure_site_replication.yml
+  when: replication_sites
+
+- name: Создать токен доступа Prometheus (bearer token)
+  include_tasks: create_prometheus_bearer_token.yml
+  when: minio_prometheus_bearer_token
+

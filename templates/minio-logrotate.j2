@@ -1,0 +1,12 @@
+{{ minio_log_dir }}/minio.log {
+    daily
+    rotate {{ minio_logrotate_rotate }}
+    missingok
+    notifempty
+    compress
+    delaycompress
+    dateext
+    dateformat -%Y%m%d
+    create 0640 {{ minio_user }} {{ minio_group }}
+    copytruncate
+}

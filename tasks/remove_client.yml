@@ -1,0 +1,30 @@
+---
+
+- name: "Удалить бинарный файл клиента mc"
+  become: true
+  ansible.builtin.file:
+    path: "{{ minio_client_bin }}"
+    state: absent
+
+- name: "Удалить конфиг root пользователя"
+  become: true
+  ansible.builtin.file:
+    path: "/root/.mc"
+    state: absent
+
+- name: "Найти конфиги mc у пользователей"
+  become: true
+  ansible.builtin.find:
+    paths: "/home"
+    patterns: ".mc"
+    file_type: directory
+    recurse: false
+  register: _mc_dirs
+  failed_when: false
+
+- name: "Удалить конфиги mc у пользователей"
+  become: true
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ _mc_dirs.files | default([]) }}"

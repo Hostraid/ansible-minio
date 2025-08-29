@@ -1,0 +1,66 @@
+# 1) схема
+- name: Определить схему доступа к S3 API
+  set_fact:
+    _scheme: "{{ (minio_enable_tls | bool) | ternary('https','http') }}"
+
+# 2) выбрать хост для подключения:
+# Т.к. задача run_once на первом узле — идём на loopback,
+# это исключит проблемы с DNS/файрволом/маршрутом.
+- name: Определить endpoint-хост для S3 API
+  set_fact:
+    _endpoint_host: "127.0.0.1"
+
+- name: Сформировать endpoint для S3 API
+  set_fact:
+    _endpoint: "{{ _scheme }}://{{ _endpoint_host }}:{{ minio_server_port }}"
+
+- name: Показать endpoint
+  debug: { var: _endpoint }
+
+# 3) Ждём готовности S3 API (MinIO может ещё стартовать)
+- name: Проверить готовность MinIO S3 API
+  uri:
+    url: "{{ _endpoint }}/minio/health/ready"
+    # если TLS с самоподписанным/корпоративным CA — временно не валидируем,
+    # или добавьте ваш CA в системное хранилище и поставьте true
+    validate_certs: false
+    status_code: 200,403,405
+  register: _ready
+  retries: 24
+  delay: 5
+  until: _ready.status in [200,403,405]
+  run_once: true
+
+- name: Установить Python-пакет minio в виртуальное окружение
+  pip:
+    name: minio
+    state: present
+    virtualenv: "{{ minio_venv_path }}"
+    virtualenv_command: /usr/bin/python3.11 -m venv
+  run_once: true
+  
+# 4) Создать бакеты
+- name: Создать бакеты
+  vars:
+    ansible_python_interpreter: "{{ minio_venv_path }}/bin/python3"
+    _policy_supported: ['read-only','write-only','read-write']
+  minio_bucket:
+    state: present
+    name: "{{ bucket.name }}"
+    policy: >-
+      {{
+        (bucket.policy | default(''))
+        if (bucket.policy is defined and (bucket.policy in _policy_supported))
+        else omit
+      }}
+    versioning: "{{ bucket.versioning | default('suspended') }}"
+    s3_url: "{{ _endpoint }}"
+    access_key: "{{ minio_root_user }}"
+    secret_key: "{{ minio_root_password }}"
+    region: "{{ minio_site_region | default('eu-west-1') }}"
+    # см. комментарий выше: true — если ваш CA доверен системой и CN/SAN совпадает
+    validate_certs: false
+    object_lock: "{{ bucket.object_lock | default(omit) }}"
+  loop: "{{ minio_buckets }}"
+  loop_control: { loop_var: bucket }
+  run_once: true

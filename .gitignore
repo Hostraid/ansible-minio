@@ -1,0 +1,9 @@
+.DS_Store
+.vagrant
+.idea
+*.iml
+build
+shared_roles
+*.swp
+*.retry
+meta/.galaxy_install_info

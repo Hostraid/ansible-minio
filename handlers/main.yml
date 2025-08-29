@@ -1,0 +1,13 @@
+---
+- name: Перечитать конфигурацию systemd для minio
+  systemd:
+    name: minio
+    daemon_reload: true
+
+- name: Рестарт службы minio
+  service:
+    name: minio
+    state: restarted
+
+- name: Обновить доверенные сертификаты
+  command: update-ca-certificates
